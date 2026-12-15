@@ -1,0 +1,57 @@
+# KiCad
+*-backups/
+*.lck
+~*.lck
+*.kicad_prl
+fp-info-cache
+*.bak
+*.bck
+*-cache.lib
+*.dsn
+*.ses
+*_autosave-*
+
+# MPLAB X IDE
+**/nbproject/private/
+**/nbproject/Makefile-*.mk
+**/nbproject/Makefile-genesis.properties
+**/nbproject/Package-*.bash
+**/build/
+**/dist/
+**/debug/
+**/disassembly/
+**/funclist
+*.o
+*.d
+*.p1
+*.err
+*.lst
+*.map
+*.cof
+*.elf
+*.hex
+*.sym
+*.sdb
+*.hxl
+*.mum
+*.cmf
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS and Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
