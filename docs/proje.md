@@ -1,0 +1,54 @@
+# Programlanabilir Elektronik DC Yük & Batarya/Adaptör Test Cihazı
+
+## Canlı Demo ve Test Senaryosu
+
+Sistemin uçtan uca doğrulanması ve tüm çevre birimlerinin canlı kanıtlanması için izlenen 5 adımlı test akışı:
+
+1. **Kurulum:** Cihaz girişine bir laboratuvar güç kaynağı (veya 5V powerbank) bağlanır; çekilen gerçek akımı harici olarak doğrulamak için devreye seri bir multimetre (ampermetre modunda) eklenir.
+2. **Yüksüz Durum Kontrolü:** Yük rölesi kapalıyken Python arayüzü üzerinden kaynağın boşta gerilimi (örn. `5.10 V`), akım değeri (`0 mA`) ve ortam/soğutucu sıcaklığı (örn. `24 °C`) canlı olarak gözlemlenir.
+3. **Sabit Akım (CC) Doğrulaması:** Arayüzden hedef akım `300 mA`, kesme gerilimi (cut-off) `4.50 V` ayarlanıp test başlatılır. Röle aktif olur ve harici multimetrede `0.30 A` okunur. Giriş voltajı değiştirilse dahi akımın `0.30 A` seviyesinde sabit kaldığı, hedef akım `600 mA` yapıldığında ise akımın anında `0.60 A` değerine çıktığı doğrulanır.
+4. **Aktif Soğutma (PWM Fan):** `600 mA` yük altında MOSFET soğutucusu ısınmaya başladığında, LM35 üzerinden okunan sıcaklık artışına bağlı olarak PIC'in PWM duty cycle değerini artırıp 5V soğutucu fanı hızlandırdığı grafik ve fiziksel devir üzerinden gösterilir.
+5. **Otomatik Koruma ve Acil Durdurma:** Giriş voltajı `4.40 V` seviyesine düşürüldüğünde (veya fiziksel **Acil Stop** butonuna basıldığında) PIC'in bilgisayarı beklemeden röleyi kapattığı, yük akımını sıfırladığı, alarmı tetiklediği ve Python arayüzünde toplam çekilen kapasite (`mAh`) raporuyla testi sonlandırdığı doğrulanır.
+
+---
+
+## Zorunlu Şartlar ve Kullanılan Parçalar
+
+| Zorunlu Şart | Kullandığımız Parça | Görevi |
+| :--- | :--- | :--- |
+| 1. Hardware UART | USB-UART (CP2102 / FT232RL) | PC ile PIC arasında çift yönlü komut ve telemetri haberleşmesi |
+| 2. İkincil Seri Kanal | MCP4921 (Hardware SPI) | Sabit akım devresi için hassas referans voltajı (Vref) üretimi |
+| 3. ADC (Analog Giriş) | Gerilim Bölücü + LM35 + 1 Ω Şönt | Kaynak voltajı, soğutucu sıcaklığı ve geçen gerçek akımın okunması |
+| 4. PWM (Analog Çıkış) | 5V Mini Fan (2N2222 + 1N4007 ile) | Sıcaklığa göre otomatik veya PC'den manuel fan hızı kontrolü |
+| 5. Timer & Interrupt | Dahili Timer1 (0x0004 kesmesi) | Ana döngüyü kilitlemeden her 100 ms'de bir veri örnekleme ve paket gönderme |
+| 6. GPIO (2 Giriş / 2 Çıkış) | 2 Buton + 5V Röle + Buzzer/LED | Girişler: Acil Stop ve Lokal Başlat/Durdur; Çıkışlar: Yük kesme rölesi ve alarm |
+
+---
+
+## Malzeme Listesi
+
+| No | Bileşen | Ürün | Taraf | Adet | Birim | Toplam | Link |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | Mikrodenetleyici | PIC16F877A-I/P DIP40 8-Bit 20MHz Mikrodenetleyici | EE | 1 | 350,87 TL | 350,87 TL | https://www.direnc.net/pic16f877a-ip-dip40-8bit-20mhz-mikrodenetleyici |
+| 2 | Saat Kristali | 4.000 MHz Kristal HC-49S | EE | 1 | 4,66 TL | 4,66 TL | https://www.direnc.net/4000mhz-kristal-hc-49s |
+| 3 | Kristal Kondansatörü (min 10) | 22pF 63V Mercimek Kondansatör | EE | 10 | 0,48 TL | 4,80 TL | https://www.direnc.net/22-pf-63v-kondansator |
+| 4 | Dekuplaj / Filtre Kondansatörü (min 10) | 100NF 100V Seramik Kondansatör | EE | 10 | 1,00 TL | 10,00 TL | https://www.direnc.net/100nf-63v-seramik |
+| 5 | Besleme Filtresi | 100uF 25V Elektrolitik Kondansatör | EE | 2 | 1,56 TL | 3,12 TL | https://www.direnc.net/100uf-25v-kondansator-6x12 |
+| 6 | Breadboard | Tekli Breadboard 830 Nokta | EE | 1 | 60,86 TL | 60,86 TL | https://www.direnc.net/tekli-breadboard |
+| 7 | Jumper (Erkek-Erkek) | 40 Adet Erkek-Erkek Jumper 20cm | EE | 1 | 52,16 TL | 52,16 TL | https://www.direnc.net/40-adet-erkek-erkek-jumper-20cm |
+| 8 | Jumper (Dişi-Erkek) | 40 Adet Dişi-Erkek Jumper 20cm | EE | 1 | 52,16 TL | 52,16 TL | https://www.direnc.net/40-adet-disi-erkek-jumper-20cm-1 |
+| 9 | USB-UART (Kablo gerektirmez) | CP2102 USB 2.0 UART TTL HW-598 | CE | 1 | 136,62 TL | 136,62 TL | https://www.direnc.net/cp2102-4-pin-usb-20-uart-ttl-seri-donusturucu-arduino-modul |
+| 10 | 12-bit SPI DAC (İkincil Seri) | MCP4921-E/P DIP-8 DAC Entegresi | EE | 1 | 217,35 TL | 217,35 TL | https://www.direnc.net/mcp4921-ep-dip8-dijital-analog-cevirici-entegre |
+| 11 | Sabit Akım Op-Amp | LM358P OpAmp Entegresi DIP-8 | EE | 1 | 4,10 TL | 4,10 TL | https://www.direnc.net/lm358-single-supply-dual-operational-amplifiers |
+| 12 | Yük MOSFET (Logic-Level) | IRL540N N Kanal Power Mosfet TO220 | EE | 1 | 25,71 TL | 25,71 TL | https://www.direnc.net/irl540n-logic-mosfet-30a-100v-0044ohm-n-channel-si-power-mosfet-to-220ab |
+| 13 | MOSFET Soğutucu | TO220 Alüminyum Soğutucu - Beyaz | EE | 1 | 7,45 TL | 7,45 TL | https://www.direnc.net/to220-sogutucu |
+| 14 | Akım Şönt Direnci (1 aktif + 1 yedek) | 1R 5W Taş Direnç | EE | 2 | 3,73 TL | 7,46 TL | https://www.direnc.net/1r-5w-tas-direnc |
+| 15 | Sıcaklık Sensörü (AN2) | LM35DZ Hassas Sıcaklık Sensörü TO-92 | EE | 1 | 45,95 TL | 45,95 TL | https://www.direnc.net/lm35dz-hassas-sicaklik-sensoru-entegresi-to-92 |
+| 16 | Güvenlik Kesici Röle | 5V 1 Kanal Röle Kartı | EE | 1 | 48,44 TL | 48,44 TL | https://www.direnc.net/5v-1-kanal-role-karti |
+| 17 | Pil Test Yuvası | 18650 Lityum İyon Pil Yuvası - 1 Kanal | EE | 1 | 12,61 TL | 12,61 TL | https://www.direnc.net/18650-lityum-iyon-pil-yuvasi-1-kanal |
+| 18 | Adaptör/Kaynak Klemensi | 2 Pin 0 No 5.08mm Yeşil Klemens | EE | 2 | 2,87 TL | 5,74 TL | https://www.direnc.net/0-numara-2li-klemens-1 |
+| 19 | Dijital Giriş Butonları (START, E-STOP + yedek) | 6x6 4.3mm Tach Buton (4 Bacak) | EE | 3 | 0,99 TL | 2,97 TL | https://www.direnc.net/6x6-42mm-tach-buton-4-bacak |
+| 20 | Durum LED (Arıza/E-Stop) | 5mm LED Kırmızı | EE | 2 | 0,78 TL | 1,56 TL | https://www.direnc.net/5mm-led-kirmizi |
+| 21 | Durum LED (Aktif + PWM) | 5mm LED Yeşil | EE | 2 | 0,78 TL | 1,56 TL | https://www.direnc.net/5mm-led-yesil |
+| 22 | Direnç 1K (min 50) | 1K 1/4W Direnç | EE | 50 | 0,23 TL | 11,50 TL | https://www.direnc.net/1k-14w-direnc |
+| 23 | Direnç 10K (min 50) | 10K 1/4W Direnç | EE | 50 | 0,23 TL | 11,50 TL | https://www.direnc.net/10k-14w-direnc |
