@@ -11,14 +11,14 @@ Bu belge, `hardware/kicad/micro.kicad_sch` şeması ile `firmware/` Assembly tan
 | KiCad Sembolü | `MCU_Microchip_PIC16:PIC16F877A-IP` |
 | Kılıf | DIP-40 (PDIP-40) |
 | Flash / SRAM / EEPROM | 8K x 14-bit Flash / 368 B SRAM / 256 B EEPROM |
-| Besleme Hattı | `+5V` / `GND` |
-| Mevcut Şema Durumu | `U1` yerleştirildi; Pin 12 ve Pin 31 `GND` bağlı, `+5V` sembolü yerleştirildi ve çevre birimi bağlantıları tasarım aşamasında |
+| Besleme Hattı | Harici regüleli `+5V` / `GND` (`J1: 5V_PWR_IN`, DUT hattından bağımsız) |
+| Mevcut Şema Durumu | Bölüm 1 tamamlandı: `J1` +5V besleme, `C1` (100 uF) + `C2`/`C3` (100 nF) dekuplaj, `~MCLR` RCR reset ağı (`R1` 10k, `R2` 1k, `C6` 100 nF) ve `4.000 MHz` kristal (`Y1`, `C4`/`C5` 22 pF) bağlandı |
 
 ## 2. DIP-40 Pin Tablosu
 
 | Pin | KiCad Sembol Adı | Elektriksel Tip | KiCad Net Adı | Yön / Mod | İşlev ve Notlar |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `~{MCLR}/Vpp` | `input` | Atanmadı | Reset / Vpp | Harici pull-up ve reset devresi eklenecek |
+| 1 | `~{MCLR}/Vpp` | `input` | `MCLR` (R2 çıkış) | Reset | DS39582B Fig. 14-5 RCR ağı: `R1=10k` (+5V), `C6=100nF` (GND), `R2=1k` (Pin 1) |
 | 2 | `AN0/RA0` | `bidirectional` | Atanmadı | Analog / Dijital I/O | Reset sonrası analog moddadır (`ADCON1`) |
 | 3 | `AN1/RA1` | `bidirectional` | Atanmadı | Analog / Dijital I/O | Reset sonrası analog moddadır (`ADCON1`) |
 | 4 | `CVref/Vref-/AN2/RA2` | `bidirectional` | Atanmadı | Analog / Dijital I/O | Reset sonrası analog moddadır (`ADCON1`) |
@@ -28,10 +28,10 @@ Bu belge, `hardware/kicad/micro.kicad_sch` şeması ile `firmware/` Assembly tan
 | 8 | `RE0/~{RD}/AN5` | `bidirectional` | Atanmadı | Analog / Dijital I/O | Reset sonrası analog moddadır (`ADCON1`) |
 | 9 | `RE1/~{WR}/AN6` | `bidirectional` | Atanmadı | Analog / Dijital I/O | Reset sonrası analog moddadır (`ADCON1`) |
 | 10 | `RE2/~{CS}/AN7` | `bidirectional` | Atanmadı | Analog / Dijital I/O | Reset sonrası analog moddadır (`ADCON1`) |
-| 11 | `VDD` | `power_in` | Atanmadı | Güç Girişi | `+5V` ve 100 nF dekuplaj kondansatörü bağlanacak |
-| 12 | `VSS` | `power_in` | `GND` | Toprak | `#PWR01` ile `GND` hattına bağlı |
-| 13 | `OSC1/CLKI` | `input` | Atanmadı | Saat Girişi | Harici kristal / osilatör devresi bağlanacak |
-| 14 | `OSC2/CLKO` | `output` | Atanmadı | Saat Çıkışı | Harici kristal / osilatör devresi bağlanacak |
+| 11 | `VDD` | `power_in` | `+5V` | Güç Girişi | `+5V` hattına bağlı; `C2` (`100 nF`) yakın dekuplaj |
+| 12 | `VSS` | `power_in` | `GND` | Toprak | `GND` hattına bağlı; `C2` (`100 nF`) dönüş yolu |
+| 13 | `OSC1/CLKI` | `input` | `OSC1` | Saat Girişi | `Y1` (`4.000 MHz`) Pin 1 ve `C4` (`22 pF` -> `GND`) |
+| 14 | `OSC2/CLKO` | `output` | `OSC2` | Saat Çıkışı | `Y1` (`4.000 MHz`) Pin 2 ve `C5` (`22 pF` -> `GND`) |
 | 15 | `T1OSO/T1CKI/RC0` | `bidirectional` | Atanmadı | Dijital I/O / Timer1 | Genel amaçlı I/O veya Timer1 osilatörü |
 | 16 | `T1OSI/CCP2/RC1` | `bidirectional` | Atanmadı | Dijital I/O / CCP2 | Genel amaçlı I/O veya PWM2 |
 | 17 | `CCP1/RC2` | `bidirectional` | Atanmadı | Dijital I/O / CCP1 | Genel amaçlı I/O veya PWM1 |
@@ -48,8 +48,8 @@ Bu belge, `hardware/kicad/micro.kicad_sch` şeması ile `firmware/` Assembly tan
 | 28 | `RD5/PSP5` | `bidirectional` | Atanmadı | Dijital I/O | PORTD bit 5 |
 | 29 | `RD6/PSP6` | `bidirectional` | Atanmadı | Dijital I/O | PORTD bit 6 |
 | 30 | `RD7/PSP7` | `bidirectional` | Atanmadı | Dijital I/O | PORTD bit 7 |
-| 31 | `VSS` | `power_in` | `GND` | Toprak | `#PWR02` ile `GND` hattına bağlı |
-| 32 | `VDD` | `power_in` | Atanmadı | Güç Girişi | `+5V` ve 100 nF dekuplaj kondansatörü bağlanacak |
+| 31 | `VSS` | `power_in` | `GND` | Toprak | `GND` hattına bağlı; `C3` (`100 nF`) dönüş yolu |
+| 32 | `VDD` | `power_in` | `+5V` | Güç Girişi | `+5V` hattına bağlı; `C3` (`100 nF`) yakın dekuplaj |
 | 33 | `INT/RB0` | `bidirectional` | Atanmadı | Dijital I/O / Harici Kesme | Harici kesme girişi destekler |
 | 34 | `RB1` | `bidirectional` | Atanmadı | Dijital I/O | PORTB bit 1 |
 | 35 | `RB2` | `bidirectional` | Atanmadı | Dijital I/O | PORTB bit 2 |
@@ -59,10 +59,11 @@ Bu belge, `hardware/kicad/micro.kicad_sch` şeması ile `firmware/` Assembly tan
 | 39 | `PGC/RB6` | `bidirectional` | Atanmadı | ICSP Saat / IOC | Devre içi programlama (ICSP) saati |
 | 40 | `PGD/RB7` | `bidirectional` | Atanmadı | ICSP Veri / IOC | Devre içi programlama (ICSP) verisi |
 
-## 3. Osilatör ve Konfigürasyon Kaydı
+## 3. Osilatör, Besleme ve Konfigürasyon Kaydı
 
-Saat devresi ve MPLAB X projesi eklendiğinde aşağıdaki parametreler kesinleştirilip bu bölüme işlenir:
-
-- **Kristal Frekansı (`Fosc`):** Donanım saat devresi PR'ı ile belirlenecek.
-- **Komut Çevrimi (`Fcy`):** `Fosc / 4`.
-- **`CONFIG` Bitleri:** Osilatör modu (`HS` / `XT`), `WDT`, `PWRTE`, `BODEN` ve `LVP` ayarları firmware kaynak kodundaki konfigürasyon direktifleriyle birebir aynı tutulur.
+- **Kontrol Beslemesi:** Harici regüleli `+5V` (`J1` 2-pin 5.08 mm klemens, `C1 = 100 uF 25V`, `C2 = 100 nF`, `C3 = 100 nF`). Test edilen DUT kaynağından ayrıdır, yalnızca ortak `GND` paylaşır.
+- **Kristal Frekansı (`Fosc`):** `4.000 MHz` HC-49S (`Y1`) + `2 x 22 pF` (`C4`, `C5`).
+- **Komut Çevrimi (`Fcy` / `Tcy`):** `Fcy = Fosc / 4 = 1.000 MHz`, `Tcy = 1.0 us`.
+- **Hedef DUT Aralığı:** `0 - 15 V` giriş gerilimi, `0 - 1.0 A` sabit akım yükü.
+- **Programlama Yöntemi:** Çip breadboard'dan sökülerek harici programlayıcıda programlanır (devrede ICSP header yoktur).
+- **Önerilen `CONFIG` Bitleri:** `FOSC = XT`, `WDTE = OFF`, `PWRTE = ON`, `BOREN = ON`, `LVP = OFF`, `CPD = OFF`, `WRT = OFF`, `CP = OFF`.
