@@ -12,7 +12,7 @@ Bu belge, `hardware/kicad/micro.kicad_sch` şeması ile `firmware/` Assembly tan
 | Kılıf | DIP-40 (PDIP-40) |
 | Flash / SRAM / EEPROM | 8K x 14-bit Flash / 368 B SRAM / 256 B EEPROM |
 | Besleme Hattı | Harici regüleli `+5V` / `GND` (`J1: 5V_PWR_IN`, DUT hattından bağımsız) |
-| Mevcut Şema Durumu | Bölüm 1 tamamlandı: `J1` +5V besleme (`C1` 100 uF + `C7` 100 nF giriş filtresi), `U1` `VDD` yerel dekuplajı (`C2`/`C3` 100 nF), `~MCLR` RCR reset ağı (`R1` 10k, `R2` 1k, `C6` 100 nF, DS39582B Fig. 14-5) ve `4.000 MHz` kristal (`Y1`, `C4`/`C5` 22 pF) bağlandı |
+| Mevcut Şema Durumu | Bölüm 1 (besleme, `VDD` dekuplaj, `~MCLR` RCR, `4.000 MHz` XT) ve Bölüm 2 (`J2` + `BT1` DUT girişi, `J3`/`J4` 5V güvenlik rölesi, `U2` `LM358P` + `Q1` `IRL540N` + `R5` `1R 5W` sabit akım katı) tamamlandı |
 
 ## 2. DIP-40 Pin Tablosu
 
@@ -67,3 +67,14 @@ Bu belge, `hardware/kicad/micro.kicad_sch` şeması ile `firmware/` Assembly tan
 - **Hedef DUT Aralığı:** `0 - 15 V` giriş gerilimi, `0 - 1.0 A` sabit akım yükü.
 - **Programlama Yöntemi:** Çip breadboard'dan sökülerek harici programlayıcıda programlanır (devrede ICSP header yoktur).
 - **Önerilen `CONFIG` Bitleri:** `FOSC = XT`, `WDTE = OFF`, `PWRTE = ON`, `BOREN = ON`, `LVP = OFF`, `CPD = OFF`, `WRT = OFF`, `CP = OFF`.
+
+## 4. Bölüm 2 — Sabit Akım (CC) Yük Katı ve Arayüz Netleri
+
+| Net Adı | Kaynak (Bölüm 2) | Hedef (Sonraki Bölümler) | Elektriksel Aralık ve Görev |
+| --- | --- | --- | --- |
+| `DUT_V_SENSE` | `J2` / `BT1` (`DUT+`, röle `COM` öncesi) | Bölüm 3: `V_in` gerilim bölücüsü -> `U1` `AN0` | `0 - 15 V` (röle kapalıyken de yüksüz gerilim okunur) |
+| `RELAY_CTRL` | `J3` Pin 3 (`5V` röle kartı `IN`) | Bölüm 4: `U1` dijital çıkış pini | `5V` lojik röle kontrolü (`COM -> NO` fail-safe seri) |
+| `I_SET_REF` | `U2A` (`LM358P`) Pin 3 (`+`) | Bölüm 3: `MCP4921` SPI DAC çıkış katı | `0.00 - 1.00 V` referans -> `0 - 1.0 A` yük akımı (`1 V/A`) |
+| `I_SHUNT_SENSE` | `Q1` (`IRL540N`) Source / `R5` (`1R 5W`) üstü | Bölüm 3: `U1` `AN1` akım ölçüm girişi | `0.00 - 1.00 V` gerçek akım geri bildirimi (`1 V = 1 A`) |
+
+Bölüm 2 bileşenleri: `J2` (`DUT_PWR_IN`, 2-pin 5.08 mm klemens), `BT1` (`18650` pil yuvası — `J2` ile paraleldir, aynı anda yalnızca tek kaynak bağlanır), `J3`/`J4` (`5V` 1-kanal röle kartı; `J4` Pin 3 `NC` boş), `U2` (`LM358P` + `C8` `100 nF` yerel dekuplaj), `Q1` (`IRL540N` + TO-220 soğutucu), `R3` (`1 kΩ` kapı izolasyon), `R4` (`1 kΩ` geri besleme), `C9` (`100 nF` kompanzasyon, `τ = 100 µs`), `R5` (`1 Ω 5W` şönt).
