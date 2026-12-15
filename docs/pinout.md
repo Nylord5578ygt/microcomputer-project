@@ -12,7 +12,7 @@ Bu belge, `hardware/kicad/micro.kicad_sch` şeması ile `firmware/` Assembly tan
 | Kılıf | DIP-40 (PDIP-40) |
 | Flash / SRAM / EEPROM | 8K x 14-bit Flash / 368 B SRAM / 256 B EEPROM |
 | Besleme Hattı | Harici regüleli `+5V` / `GND` (`J1: 5V_PWR_IN`, DUT hattından bağımsız) |
-| Mevcut Şema Durumu | Bölüm 1 tamamlandı: `J1` +5V besleme, `C1` (100 uF) + `C2`/`C3` (100 nF) dekuplaj, `~MCLR` RCR reset ağı (`R1` 10k, `R2` 1k, `C6` 100 nF) ve `4.000 MHz` kristal (`Y1`, `C4`/`C5` 22 pF) bağlandı |
+| Mevcut Şema Durumu | Bölüm 1 tamamlandı: `J1` +5V besleme (`C1` 100 uF + `C7` 100 nF giriş filtresi), `U1` `VDD` yerel dekuplajı (`C2`/`C3` 100 nF), `~MCLR` RCR reset ağı (`R1` 10k, `R2` 1k, `C6` 100 nF, DS39582B Fig. 14-5) ve `4.000 MHz` kristal (`Y1`, `C4`/`C5` 22 pF) bağlandı |
 
 ## 2. DIP-40 Pin Tablosu
 
@@ -61,7 +61,7 @@ Bu belge, `hardware/kicad/micro.kicad_sch` şeması ile `firmware/` Assembly tan
 
 ## 3. Osilatör, Besleme ve Konfigürasyon Kaydı
 
-- **Kontrol Beslemesi:** Harici regüleli `+5V` (`J1` 2-pin 5.08 mm klemens, `C1 = 100 uF 25V`, `C2 = 100 nF`, `C3 = 100 nF`). Test edilen DUT kaynağından ayrıdır, yalnızca ortak `GND` paylaşır.
+- **Kontrol Beslemesi:** Harici regüleli `+5V` (`J1` 2-pin 5.08 mm klemens, `C1 = 100 uF 25V` ve `C7 = 100 nF` giriş filtresi; `U1` yanında `C2 = 100 nF` ve `C3 = 100 nF` yerel `VDD` dekuplajı). Test edilen DUT kaynağından ayrıdır, yalnızca ortak `GND` paylaşır.
 - **Kristal Frekansı (`Fosc`):** `4.000 MHz` HC-49S (`Y1`) + `2 x 22 pF` (`C4`, `C5`).
 - **Komut Çevrimi (`Fcy` / `Tcy`):** `Fcy = Fosc / 4 = 1.000 MHz`, `Tcy = 1.0 us`.
 - **Hedef DUT Aralığı:** `0 - 15 V` giriş gerilimi, `0 - 1.0 A` sabit akım yükü.
