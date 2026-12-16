@@ -1,30 +1,60 @@
 # PIC16F877A - Python Haberleşme Protokolü
 
-Bu belge, `firmware/` (PIC16F877A Assembly) ile `software/` (Python host uygulaması) arasındaki haberleşme sözleşmesinin tek doğruluk kaynağıdır.
+Bu belge, `firmware/` (PIC16F877A Assembly) ile `software/` (Python host uygulaması) arasındaki seri haberleşme sözleşmesinin tek doğruluk kaynağıdır.
 
-## 1. Mevcut Durum
+## 1. Donanım Katmanı ve Hat Parametreleri
 
-Proje ilk donanım şematik tasarımı aşamasındadır. Donanım tarafındaki seri arayüz devresi (örneğin USB-UART dönüştürücü veya MAX232 hattı) ve osilatör frekansı kesinleştiğinde haberleşme parametreleri ve paket yapısı bu belgede dondurulacaktır.
+| Parametre | Değer | Donanım / Datasheet Dayanağı |
+| --- | --- | --- |
+| Arayüz | Hardware USART (`CP2102` HW-598 USB-UART, `J5`) | `USB 5V` pini (`J5` Pin 5) bağlanmaz; ortak `GND` (`J5` Pin 4) kullanılır |
+| Verici Hattı (`PIC -> PC`) | `RC6 / TX` (Pin 25) -> `R15 (1k) / R16 (2.2k)` -> `CP2102 RXD` | `5.0 V -> 3.44 V` güvenli 3.3V seviye uyumu |
+| Alıcı Hattı (`PC -> PIC`) | `CP2102 TXD` -> `Q4 (2N2222A)` + `R17 (10k)` (`3V3`) + `R18 (10k)` (`+5V`) -> `RC7 / RX` (Pin 26) | Evirmeyen `3.3 V -> 5.0 V` seviye yükseltici (`DS39582B` Schmitt Trigger `VIH_min = 4.0 V` şartını karşılar) |
+| Osilatör (`Fosc`) | `4.000 MHz` (`XT` modu) | `Y1` + `C4`/`C5` (`22 pF`) |
+| Baud Rate | `9600 bps`, `8N1` (8 veri, eşlik yok, 1 dur biti) | `BRGH = 1`, `SYNC = 0`, `SPBRG = 25` (`9615.38 bps`, hata `+0.16%`) |
+| Telemetri Periyodu | `100 ms` (`10 Hz`) | Dahili `Timer1` kesmesi (`0x0004`, Prescaler `1:8`, ön yükleme `0xCF2C`) |
 
-## 2. Donanım Katmanı Referansı (PIC16F877A USART)
+## 2. PIC16F877A USART Kaydedici Referansı
 
-PIC16F877A dahili senkron/asenkron seri haberleşme modülüne (USART) sahiptir:
-
-| Donanım Öğesi | Kaydedici / Pin | Bank | Açıklama |
+| Kaydedici | Bank | Başlangıç Ayarı | Açıklama |
 | --- | --- | --- | --- |
-| Verici Pini | `RC6 / TX` (Pin 25) | `TRISC<6>` (Bank 1) | USART asenkron veri çıkışı |
-| Alıcı Pini | `RC7 / RX` (Pin 26) | `TRISC<7>` (Bank 1) | USART asenkron veri girişi |
-| Baud Rate Üreteci | `SPBRG` | Bank 1 | `Fosc` ve `BRGH` bitine göre hesaplanır |
-| Gönderim Kontrolü | `TXSTA` | Bank 1 | `TXEN`, `SYNC`, `BRGH`, `TRMT` bitleri |
-| Alım Kontrolü | `RCSTA` | Bank 0 | `SPEN`, `CREN`, `FERR`, `OERR` bitleri |
-| Veri Kaydedicileri | `TXREG` / `RCREG` | Bank 0 | Gönderilecek ve alınan 8-bit veri baytları |
+| `TRISC` | Bank 1 | `TRISC<7>=1`, `TRISC<6>=0` | `RC7/RX` giriş, `RC6/TX` çıkış |
+| `SPBRG` | Bank 1 | `d'25'` (`0x19`) | `4.000 MHz`, `BRGH=1` için `9600 baud` (`+0.16%` hata) |
+| `TXSTA` | Bank 1 | `0b00100100` (`0x24`) | `TXEN=1`, `SYNC=0`, `BRGH=1` |
+| `RCSTA` | Bank 0 | `0b10010000` (`0x90`) | `SPEN=1`, `CREN=1` (sürekli alım açık) |
+| `TXREG` / `RCREG` | Bank 0 | Veri tamponları | 8-bit TX/RX veri kaydedicileri |
 
-## 3. Sözleşme Güncelleme Kuralı
+## 3. Önerilen Çerçeve Yapısı (Firmware ve Python Ortak Sözleşmesi)
 
-Protokol tanımlandığında ve her değişiklik yapıldığında aşağıdaki başlıkların tamamı bu belgede açıkça sabitlenmelidir:
+Assembly tarafında sabit boyutlu ve ayrıştırması hafif ikili çerçeve yapısı kullanılır:
 
-1. **Hat Parametreleri:** Baud rate, veri biti, eşlik (parity), dur biti (stop bit) ve seçilen `Fosc` için `SPBRG` değeri ile baud hata yüzdesi.
-2. **Çerçeve Formatı:** Başlangıç baytı, komut kimliği, veri uzunluğu, yük (payload), hata kontrol baytı (örneğin XOR veya toplamsal checksum) ve bitiş baytı.
-3. **Komut Tablosu:** Host-to-PIC ve PIC-to-Host komut kodları, parametre boyutları ve yanıt süreleri.
-4. **Hata Yönetimi:** `OERR` / `FERR` donanım hatalarının PIC tarafında temizlenme prosedürü ve Python tarafındaki zaman aşımı / yeniden deneme davranışı.
-5. **Doğrulama:** Her protokol güncellemesinde `software/tests/` altında çerçeve kodlama/çözme birim testleri eklenir.
+```text
+[START: 0xAA] [CMD: 1 B] [LEN: 1 B] [PAYLOAD: 0..8 B] [CHK: XOR(CMD..PAYLOAD)] [END: 0x55]
+```
+
+### Komut Kodları (Host -> PIC ve PIC -> Host)
+
+| Kod | Yön | Ad | Yük (Payload) | Açıklama |
+| --- | --- | --- | --- | --- |
+| `0x01` | Host -> PIC | `SET_CURRENT` | `2 B` (`DAC_H`, `DAC_L`, 12-bit) | `MCP4921` hedef yük akım kodunu ayarlar (`0..3853` -> `0..1.00 A`) |
+| `0x02` | Host -> PIC | `SET_CUTOFF` | `2 B` (`ADC_H`, `ADC_L`, 10-bit) | Düşük gerilim kesme eşiğini (`AN0` ham ADC değeri) ayarlar |
+| `0x03` | Host -> PIC | `SET_LOAD_STATE` | `1 B` (`0=OFF`, `1=ON`) | Güvenlik rölesini (`RB2`) ve aktif yük LED'ini (`RB4`) kontrol eder |
+| `0x04` | Host -> PIC | `SET_FAN_MODE` | `2 B` (`MODE: 0=AUTO/1=MANUAL`, `DUTY: 0..255`) | Sıcaklığa bağlı otomatik veya manuel PWM fan (`CCP1`) kontrolü |
+| `0x05` | Host -> PIC | `CLEAR_FAULT` | `0 B` | E-Stop / cut-off alarm kilidini ve buzzer'ı (`RB5`, `RB6`) sıfırlar |
+| `0x81` | PIC -> Host | `TELEMETRY` | `8 B` (`VIN_H/L`, `ISH_H/L`, `TMP_H/L`, `PWM_DUTY`, `FLAGS`) | Her `100 ms`'de bir ham 10-bit ADC değerleri, fan PWM ve durum bayrakları |
+
+### `FLAGS` Baytı Bit Tanımları (`TELEMETRY` 8. Bayt)
+
+| Bit | Ad | Anlam |
+| --- | --- | --- |
+| `bit 0` | `LOAD_ON` | `1`: Yük rölesi aktif, `0`: Yük kesili |
+| `bit 1` | `FAULT_ESTOP` | `1`: Fiziksel Acil Stop (`RB0/INT`) tetiklendi |
+| `bit 2` | `FAULT_UVLO` | `1`: Giriş gerilimi cut-off eşiğinin altına düştü |
+| `bit 3` | `FAULT_OVERTEMP` | `1`: Soğutucu sıcaklığı güvenli üst sınırı aştı |
+| `bit 4` | `FAN_MANUAL` | `1`: Fan manuel PWM modunda, `0`: Otomatik sıcaklık modunda |
+| `bit 5..7` | `RESERVED` | `0` gönderilir |
+
+## 4. Hata Yönetimi ve Doğrulama Kuralları
+
+1. **PIC `OERR` / `FERR` Kurtarma:** `RCSTA<1>` (`OERR`) set olduğunda alıcı donanımı kilitlenir; firmware `CREN` bitini sıfırlayıp tekrar `1` yaparak tamponu temizler. `FERR` durumunda hatalı `RCREG` baytı okunup atılır.
+2. **Donanım Öncelikli Koruma:** `RB0/INT` (Acil Stop) veya düşük gerilim (`UVLO`) / aşırı sıcaklık oluştuğunda PIC, Python istemcisini beklemeden röleyi (`RB2`) kapatır, `MCP4921` çıkışını `0` yapar ve `LED_FAULT` + `BUZZER_CTRL` çıkışlarını aktif eder.
+3. **Python Birim Testleri:** Çerçeve kodlama, çözme ve XOR checksum doğrulama fonksiyonları `software/tests/` altında birim testleriyle kapsanır; seri port yolu koda sabitlenmez.
