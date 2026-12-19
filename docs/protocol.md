@@ -6,9 +6,9 @@ Bu belge, `firmware/` (PIC16F877A Assembly) ile `software/` (Python host uygulam
 
 | Parametre | Değer | Donanım / Datasheet Dayanağı |
 | --- | --- | --- |
-| Arayüz | Hardware USART (`CP2102` HW-598 USB-UART, `J5`) | `USB 5V` pini (`J5` Pin 5) bağlanmaz; ortak `GND` (`J5` Pin 4) kullanılır |
-| Verici Hattı (`PIC -> PC`) | `RC6 / TX` (Pin 25) -> `R15 (1k) / R16 (2.2k)` -> `CP2102 RXD` | `5.0 V -> 3.44 V` güvenli 3.3V seviye uyumu |
-| Alıcı Hattı (`PC -> PIC`) | `CP2102 TXD` -> `Q4 (2N2222A)` + `R17 (10k)` (`3V3`) + `R18 (10k)` (`+5V`) -> `RC7 / RX` (Pin 26) | Evirmeyen `3.3 V -> 5.0 V` seviye yükseltici (`DS39582B` Schmitt Trigger `VIH_min = 4.0 V` şartını karşılar) |
+| Arayüz | Hardware USART (`CH340` USB-UART TTL, `5V` lojik modu, `J5`) | Modül `5V` jumper'ı takılı kullanılır; `USB 5V` pini (`J5` Pin 4) harici `J1 +5V` ile birleştirilmez, yalnızca ortak `GND` (`J5` Pin 3) bağlanır |
+| Verici Hattı (`PIC -> PC`) | `RC6 / TX` (Pin 25) -> `R15 (1k)` -> `CH340 RXD` | Doğrudan `5.0 V` TTL; `R15` ters bağlantı / geri besleme koruma direnci |
+| Alıcı Hattı (`PC -> PIC`) | `CH340 TXD` -> `R16 (1k)` -> `RC7 / RX` (Pin 26) | Doğrudan `5.0 V` TTL (`DS39582B` `D041` Schmitt Trigger `VIH_min = 4.0 V` şartını tam karşılar) |
 | Osilatör (`Fosc`) | `4.000 MHz` (`XT` modu) | `Y1` + `C4`/`C5` (`22 pF`) |
 | Baud Rate | `9600 bps`, `8N1` (8 veri, eşlik yok, 1 dur biti) | `BRGH = 1`, `SYNC = 0`, `SPBRG = 25` (`9615.38 bps`, hata `+0.16%`) |
 | Telemetri Periyodu | `100 ms` (`10 Hz`) | Dahili `Timer1` kesmesi (`0x0004`, Prescaler `1:8`, ön yükleme `0xCF2C`) |
@@ -35,12 +35,12 @@ Assembly tarafında sabit boyutlu ve ayrıştırması hafif ikili çerçeve yap�
 
 | Kod | Yön | Ad | Yük (Payload) | Açıklama |
 | --- | --- | --- | --- | --- |
-| `0x01` | Host -> PIC | `SET_CURRENT` | `2 B` (`DAC_H`, `DAC_L`, 12-bit) | `MCP4921` hedef yük akım kodunu ayarlar (`0..3853` -> `0..1.00 A`) |
+| `0x01` | Host -> PIC | `SET_CURRENT` | `1 B` (`DAC_8: 0..102`) | `YL-40 PCF8591` (I2C `0x48`, kontrol `0x40`) 8-bit yük akım kodunu ayarlar (`0..102` -> `0..1.00 A`, `9.77 mA/adım`, `AOUT <= 2.00 V` ile dahili LED yüklemesi önlenir) |
 | `0x02` | Host -> PIC | `SET_CUTOFF` | `2 B` (`ADC_H`, `ADC_L`, 10-bit) | Düşük gerilim kesme eşiğini (`AN0` ham ADC değeri) ayarlar |
 | `0x03` | Host -> PIC | `SET_LOAD_STATE` | `1 B` (`0=OFF`, `1=ON`) | Güvenlik rölesini (`RB2`) ve aktif yük LED'ini (`RB4`) kontrol eder |
-| `0x04` | Host -> PIC | `SET_FAN_MODE` | `2 B` (`MODE: 0=AUTO/1=MANUAL`, `DUTY: 0..255`) | Sıcaklığa bağlı otomatik veya manuel PWM fan (`CCP1`) kontrolü |
+| `0x04` | Host -> PIC | `SET_PWM_MODE` | `2 B` (`MODE: 0=AUTO/1=MANUAL`, `DUTY: 0..255`) | Sıcaklığa bağlı otomatik veya manuel PWM LED (`RC2/CCP1`) parlaklık kontrolü |
 | `0x05` | Host -> PIC | `CLEAR_FAULT` | `0 B` | E-Stop / cut-off alarm kilidini ve buzzer'ı (`RB5`, `RB6`) sıfırlar |
-| `0x81` | PIC -> Host | `TELEMETRY` | `8 B` (`VIN_H/L`, `ISH_H/L`, `TMP_H/L`, `PWM_DUTY`, `FLAGS`) | Her `100 ms`'de bir ham 10-bit ADC değerleri, fan PWM ve durum bayrakları |
+| `0x81` | PIC -> Host | `TELEMETRY` | `8 B` (`VIN_H/L`, `ISH_H/L`, `TMP_H/L`, `PWM_DUTY`, `FLAGS`) | Her `100 ms`'de bir ham 10-bit ADC değerleri, PWM duty değeri ve durum bayrakları |
 
 ### `FLAGS` Baytı Bit Tanımları (`TELEMETRY` 8. Bayt)
 
@@ -50,11 +50,11 @@ Assembly tarafında sabit boyutlu ve ayrıştırması hafif ikili çerçeve yap�
 | `bit 1` | `FAULT_ESTOP` | `1`: Fiziksel Acil Stop (`RB0/INT`) tetiklendi |
 | `bit 2` | `FAULT_UVLO` | `1`: Giriş gerilimi cut-off eşiğinin altına düştü |
 | `bit 3` | `FAULT_OVERTEMP` | `1`: Soğutucu sıcaklığı güvenli üst sınırı aştı |
-| `bit 4` | `FAN_MANUAL` | `1`: Fan manuel PWM modunda, `0`: Otomatik sıcaklık modunda |
+| `bit 4` | `PWM_MANUAL` | `1`: PWM LED manuel modda, `0`: Sıcaklığa bağlı otomatik modda |
 | `bit 5..7` | `RESERVED` | `0` gönderilir |
 
 ## 4. Hata Yönetimi ve Doğrulama Kuralları
 
 1. **PIC `OERR` / `FERR` Kurtarma:** `RCSTA<1>` (`OERR`) set olduğunda alıcı donanımı kilitlenir; firmware `CREN` bitini sıfırlayıp tekrar `1` yaparak tamponu temizler. `FERR` durumunda hatalı `RCREG` baytı okunup atılır.
-2. **Donanım Öncelikli Koruma:** `RB0/INT` (Acil Stop) veya düşük gerilim (`UVLO`) / aşırı sıcaklık oluştuğunda PIC, Python istemcisini beklemeden röleyi (`RB2`) kapatır, `MCP4921` çıkışını `0` yapar ve `LED_FAULT` + `BUZZER_CTRL` çıkışlarını aktif eder.
+2. **Donanım Öncelikli Koruma:** `RB0/INT` (Acil Stop) veya düşük gerilim (`UVLO`) / aşırı sıcaklık oluştuğunda PIC, Python istemcisini beklemeden röleyi (`RB2`) kapatır, `YL-40 PCF8591` çıkışını `0x00` yapar (veya `AOUT` kapatır; `R8 = 10 kΩ` hattı `0 V` tutar) ve `LED_FAULT` + `BUZZER_CTRL` çıkışlarını aktif eder.
 3. **Python Birim Testleri:** Çerçeve kodlama, çözme ve XOR checksum doğrulama fonksiyonları `software/tests/` altında birim testleriyle kapsanır; seri port yolu koda sabitlenmez.

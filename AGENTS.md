@@ -10,7 +10,7 @@ Bu dosya, 6 kişilik geliştirme ekibi tarafından ortak yürütülen PIC16F877A
   - **Donanım (`hardware/`):** KiCad 10.0 ile şematik ve PCB tasarımı.
   - **Firmware (`firmware/`):** MPLAB X IDE ile PIC16F877A Assembly geliştirme.
   - **Yazılım (`software/`):** PC/host tarafı Python uygulaması (seri haberleşme, veri işleme, test ve arayüz).
-- **Mevcut Durum:** Monorepo iskeleti (`hardware/`, `firmware/`, `software/`, `docs/`) repo kökünde kurulmuştur. Başlangıç KiCad proje dosyaları `hardware/kicad/` (`micro.kicad_pro`, `micro.kicad_sch`, `micro.kicad_pcb`; şemada `U1` = `PIC16F877A-IP`) altındadır; `AGENTS.md`, `README.md`, `LICENSE` ve `.gitignore` repo kökündedir.
+- **Mevcut Durum:** Monorepo iskeleti (`hardware/`, `firmware/`, `software/`, `docs/`) kurulmuş ve breadboard prototipi için tam şematik tasarımı (`hardware/kicad/micro.kicad_sch`, Rev 1.6; 0 ERC hatası) tamamlanmıştır. Güncel donanım mimarisi: tek `+5V` besleme, `4.000 MHz` `XT` kristal, `LM358P` (`+5V` + `4.7k` pull-up) + `IRF540N` + `1R 5W` sabit akım yükü, `5V` güvenlik rölesi, `YL-40 PCF8591` I2C DAC modülü (`0x48`), `LM35DZ` + `U2B` x2 sıcaklık ölçümü, `CH340` `5V` USB-UART (`9600 8N1`), doğrudan `RC2/CCP1` PWM LED ve `2N7000` buzzer sürücüsü. Tüm pin, protokol ve BOM detayları `docs/pinout.md`, `docs/protocol.md` ve `docs/proje.md` dosyalarındadır. Firmware (`firmware/`) ve Python (`software/`) geliştirme aşamasına hazırdır.
 
 ## 2. Monorepo Klasör Yapısı
 

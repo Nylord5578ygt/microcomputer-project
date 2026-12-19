@@ -1,6 +1,6 @@
 # microcomputer-project
 
-PIC16F877A-IP (DIP-40) mikrokontrolcüsü tabanlı ortak donanım, Assembly firmware ve Python host yazılımı monoreposu.
+PIC16F877A-IP (DIP-40) mikrokontrolcüsü tabanlı **Programlanabilir Elektronik DC Yük ve Batarya/Adaptör Test Cihazı** için ortak donanım, Assembly firmware ve Python host yazılımı monoreposu.
 
 Bu proje üç bağımlı geliştirme katmanını tek bir Git deposunda birleştirir:
 - **Donanım (`hardware/`):** KiCad 10.0 ile şematik ve PCB tasarımı.
@@ -31,7 +31,7 @@ cd microcomputer-project
 
 1. KiCad 10.0 uygulamasını başlatın.
 2. `File -> Open Project` menüsünden `hardware/kicad/micro.kicad_pro` dosyasını açın.
-3. Şematik Düzenleyici (`micro.kicad_sch`) içinde `U1` (`PIC16F877A-IP`, DIP-40) sembolünün ve güç sembollerinin eksiksiz yüklendiğini doğrulayın.
+3. Şematik Düzenleyici (`micro.kicad_sch`, Rev 1.6) içinde tüm 4 devre bloğunun (`PIC16F877A-IP` + `4 MHz` saat + `~MCLR`, `LM358P` + `IRF540N` sabit akım yükü + `5V` röle, `YL-40 PCF8591` I2C DAC + `LM35DZ`/ADC ölçüm katı, `CH340` 5V UART + `PWM` LED + `2N7000` buzzer/buton arayüzü) eksiksiz yüklendiğini doğrulayın.
 4. Komut satırından araç kurulumunu doğrulamak için Linux dağıtımlarında (Arch, Ubuntu/Debian, Fedora):
 
 ```bash
@@ -73,8 +73,10 @@ microcomputer-project/
 │   ├── src/                   # Python haberleşme protokolü ve arayüz modülleri
 │   └── tests/                 # Protokol ve birim testleri
 ├── docs/
+│   ├── proje.md               # Proje kapsamı, canlı test senaryosu ve malzeme listesi (BOM)
 │   ├── pinout.md              # PIC16F877A pin - KiCad net eşleşmesi (tek kaynak)
 │   ├── protocol.md            # PIC <-> Python haberleşme sözleşmesi (tek kaynak)
+│   ├── datasheets/            # PIC16F877A, Mid-Range Reference ve PCF8591 veri sayfaları
 │   └── diagrams/              # Blok diyagramlar ve mimari çizimler
 ├── AGENTS.md                  # 6 kişilik ekip için ortak yapay zeka ajan kuralları
 ├── .gitignore
@@ -99,19 +101,14 @@ microcomputer-project/
 - Commit mesajları kısa, emir kipinde, İngilizce ve katman önekli yazılır (`hw:`, `fw:`, `sw:`, `docs:`, `chore:`).
 - **KiCad paralel çalışma kuralı:** `.kicad_sch` ve `.kicad_pcb` dosyalarında aynı anda yalnızca tek geliştirici düzenleme yapar. Çalışmaya başlamadan önce güncel `main` dalı çekilir ve küçük PR açılır.
 
-### İlk Uzak Depoya Gönderme (Repo Sahibi İçin)
+### Özellik Dalı ile Katkı Akışı
 
-GitHub üzerinde `Nylord5578ygt/microcomputer-project` adında boş bir repo (README/gitignore/lisans eklemeden) oluşturduktan sonra yerel depoyu bağlayıp gönderin:
-
-```bash
-git remote add origin https://github.com/Nylord5578ygt/microcomputer-project.git
-git push -u origin main
-```
-
-Devre tasarımına başlamak için `main` üzerinden özellik dalı açın:
+Yeni bir donanım, firmware veya Python özelliği geliştirirken güncel `main` dalından özellik dalı açın:
 
 ```bash
-git checkout -b hw/power-clock-reset
+git checkout main
+git pull origin main
+git checkout -b fw/init-project
 ```
 
 ### Genişletme Kuralları
@@ -132,11 +129,14 @@ Bu depoda çalışan tüm kodlama ajanları oturum başında kök dizindeki `AGE
 | --- | --- |
 | Hedef MCU | Microchip `PIC16F877A-IP` (DIP-40, 8-bit Mid-Range PIC) |
 | Bellek | 8K x 14-bit Flash, 368 B SRAM, 256 B EEPROM |
-| KiCad Sürümü | `10.0` (format: `kicad_sch 20260306`, `kicad_pcb 20260206`) |
-| Şematik Dosyası | `hardware/kicad/micro.kicad_sch` |
-| PCB Dosyası | `hardware/kicad/micro.kicad_pcb` |
-| Proje Dosyası | `hardware/kicad/micro.kicad_pro` |
-| Tek Doğruluk Kaynakları | `docs/pinout.md`, `docs/protocol.md` |
+| Saat ve Besleme | `4.000 MHz` (`XT`, `Fcy = 1.000 MHz`), tek harici regüleli `+5V` (`J1`) |
+| Sabit Akım Yük Katı | `0 - 15 V` DUT (`J2` / `BT1 18650`), `5V` 1-kanal güvenlik rölesi (`RB2`), `LM358P` (`+5V`, `R19 = 4.7k` pull-up) + `IRF540N` (`Q1`) + `1R 5W` şönt (`R5`) |
+| I2C DAC (İkincil Seri) | `YL-40 PCF8591` modülü (`J6`/`J7`, 7-bit `0x48` / yazma `0x90`, dahili `10k` SDA/SCL pull-up, `R7 = R8 = 10k` ile `9.77 mA/adım`, `0..102` -> `0..1.00 A`) |
+| Analog Ölçüm (ADC) | `AN0`: DUT gerilimi (`0 - 15.68 V`, `4.7k/2.2k`), `AN1`: Şönt akımı (`0 - 1.00 V`), `AN2`: `LM35DZ` + `U2B` x2 (`20 mV/C`) |
+| UART ve Arayüz | `CH340` `5V` USB-UART (`9600 bps 8N1`, `SPBRG = 25`), `RC2/CCP1` doğrudan `PWM` yeşil LED (`D4`), `RB0/INT` `E-STOP`, `RB1` `START`, `RB6` -> `2N7000` (`Q2`) + `5V` buzzer |
+| KiCad Sürümü ve Şema | `10.0` (format: `kicad_sch 20260306`, Rev `1.6`, 58 sembol, 0 ERC hatası) |
+| Şematik / PCB / Proje | `hardware/kicad/micro.kicad_sch`, `hardware/kicad/micro.kicad_pcb`, `hardware/kicad/micro.kicad_pro` |
+| Tek Doğruluk Kaynakları | `docs/pinout.md`, `docs/protocol.md`, `docs/proje.md` |
 | Varsayılan Dal | `main` |
 | Lisans | MIT (`LICENSE`) |
 
