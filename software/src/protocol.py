@@ -1,4 +1,4 @@
-"""Binary serial protocol and Rev 1.6 hardware scaling for PIC16F877A DC Load.
+"""Binary serial protocol and Rev 2.0 hardware scaling for PIC16F877A DC Load.
 
 Frame format (docs/protocol.md):
     [0xAA] [CMD: 1B] [LEN: 1B] [PAYLOAD: 0..8B] [CHK: XOR(CMD..PAYLOAD)] [0x55]
@@ -15,6 +15,7 @@ FRAME_END = 0x55
 MAX_PAYLOAD_LEN = 8
 
 CMD_SET_CURRENT = 0x01
+CMD_SET_DAC = CMD_SET_CURRENT
 CMD_SET_CUTOFF = 0x02
 CMD_SET_LOAD_STATE = 0x03
 CMD_SET_PWM_MODE = 0x04
@@ -27,14 +28,15 @@ FLAG_FAULT_UVLO = 0x04
 FLAG_FAULT_OVERTEMP = 0x08
 FLAG_PWM_MANUAL = 0x10
 
-# Hardware Rev 1.6 constants (docs/pinout.md)
+# Hardware Rev 2.0 constants (docs/pinout.md)
 VREF_VOLTS = 5.0
 ADC_MAX = 1023.0
-VIN_DIVIDER_RATIO = (4.7 + 2.2) / 2.2  # R9=4.7k, R10=2.2k -> 3.13636
-SHUNT_OHM = 1.0                        # R5=1.00 ohm -> 1 V/A
-TEMP_VOLTS_PER_C = 0.020               # LM35DZ (10 mV/C) * U2B (gain 2)
-DAC_AMPS_PER_STEP = 5.0 / 256.0 * 0.5  # PCF8591 8-bit + R7=10k/R8=10k (0.009765625 A/step)
-DAC_MAX_CODE = 102                     # 1.00 A limit (V_AOUT <= 2.00 V)
+VIN_DIVIDER_RATIO = (4.7 + 2.2) / 2.2    # AN0: R9=4.7k, R10=2.2k -> 3.13636 (0-15.68 V)
+VDRAIN_DIVIDER_RATIO = (4.7 + 2.2) / 2.2 # AN1: R11=4.7k, R17=2.2k -> 3.13636 (0-15.68 V)
+SHUNT_OHM = 1.0                          # High-side drain resistor R5=1.00 ohm (between Relay NO and Q1 Drain)
+TEMP_VOLTS_PER_C = 0.020                 # LM35DZ (10 mV/C) * U2B (gain 2)
+DAC_MAX_CODE = 255                       # Full 8-bit 0..255 YL-40 PCF8591 AOUT -> IRF540N Gate (Source=GND)
+DAC_FULL_SCALE_VOLTS = 4.65              # Measured YL-40 AOUT at DAC=255 (onboard LED load)
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class TelemetrySample:
     pwm_duty: int
     flags: int
     voltage_v: float
+    drain_v: float
     current_ma: float
     power_w: float
     temp_c: float
@@ -90,7 +93,7 @@ class TelemetrySample:
         if self.fault_uvlo:
             return ("STOPPED: UVLO CUT-OFF", "#1d4ed8")
         if self.load_on:
-            return ("LOAD ACTIVE (CC MODE)", "#15803d")
+            return ("LOAD ACTIVE (DAC DRIVE)", "#15803d")
         return ("IDLE / STANDBY", "#475569")
 
 
@@ -108,14 +111,17 @@ def encode_frame(cmd: int, payload: bytes = b"") -> bytes:
     return bytes([FRAME_START, cmd & 0xFF, len(payload)]) + payload + bytes([chk, FRAME_END])
 
 
-def current_ma_to_dac(target_ma: float) -> int:
-    code = int(round((target_ma / 1000.0) / DAC_AMPS_PER_STEP))
-    return max(0, min(DAC_MAX_CODE, code))
+def clamp_dac_code(dac_code: int) -> int:
+    return max(0, min(DAC_MAX_CODE, int(dac_code)))
 
 
-def dac_to_current_ma(dac_code: int) -> float:
-    clamped = max(0, min(DAC_MAX_CODE, int(dac_code)))
-    return clamped * DAC_AMPS_PER_STEP * 1000.0
+def dac_to_gate_volts(dac_code: int) -> float:
+    return (clamp_dac_code(dac_code) / float(DAC_MAX_CODE)) * DAC_FULL_SCALE_VOLTS
+
+
+def gate_volts_to_dac(gate_v: float) -> int:
+    code = int(round((gate_v / DAC_FULL_SCALE_VOLTS) * DAC_MAX_CODE))
+    return clamp_dac_code(code)
 
 
 def voltage_to_adc(voltage_v: float) -> int:
@@ -127,9 +133,19 @@ def adc_to_voltage(raw_adc: int) -> float:
     return (max(0, min(1023, int(raw_adc))) * VREF_VOLTS / ADC_MAX) * VIN_DIVIDER_RATIO
 
 
-def adc_to_current_ma(raw_adc: int) -> float:
-    volts = max(0, min(1023, int(raw_adc))) * VREF_VOLTS / ADC_MAX
-    return (volts / SHUNT_OHM) * 1000.0
+def adc_to_drain_voltage(raw_adc: int) -> float:
+    return (max(0, min(1023, int(raw_adc))) * VREF_VOLTS / ADC_MAX) * VDRAIN_DIVIDER_RATIO
+
+
+def highside_current_ma(voltage_v: float, drain_v: float, load_on: bool) -> float:
+    """Compute current through high-side drain resistor R5: I = (V_DUT - V_DRAIN) / R5."""
+    if not load_on:
+        return 0.0
+    return max(0.0, (voltage_v - drain_v) / SHUNT_OHM) * 1000.0
+
+
+def adc_to_current_ma(raw_vin: int, raw_vdrain: int, load_on: bool = True) -> float:
+    return highside_current_ma(adc_to_voltage(raw_vin), adc_to_drain_voltage(raw_vdrain), load_on)
 
 
 def adc_to_temp_c(raw_adc: int) -> float:
@@ -137,8 +153,13 @@ def adc_to_temp_c(raw_adc: int) -> float:
     return volts / TEMP_VOLTS_PER_C
 
 
-def build_set_current(target_ma: float) -> bytes:
-    return encode_frame(CMD_SET_CURRENT, bytes([current_ma_to_dac(target_ma)]))
+def build_set_dac(dac_code: int) -> bytes:
+    return encode_frame(CMD_SET_DAC, bytes([clamp_dac_code(dac_code)]))
+
+
+def build_set_current(dac_code: int) -> bytes:
+    """Alias for build_set_dac (CMD 0x01 carries raw 8-bit DAC code 0..255 in Rev 2.0)."""
+    return build_set_dac(dac_code)
 
 
 def build_set_cutoff(cutoff_v: float) -> bytes:
@@ -169,7 +190,9 @@ def decode_telemetry(payload: bytes, now_ts: Optional[float] = None) -> Optional
     flags = payload[7] & 0x1F
 
     voltage_v = adc_to_voltage(raw_vin)
-    current_ma = adc_to_current_ma(raw_ish)
+    drain_v = adc_to_drain_voltage(raw_ish)
+    load_on = bool(flags & FLAG_LOAD_ON)
+    current_ma = highside_current_ma(voltage_v, drain_v, load_on)
     power_w = voltage_v * (current_ma / 1000.0)
     temp_c = adc_to_temp_c(raw_tmp)
     pwm_pct = (pwm_duty / 255.0) * 100.0
@@ -182,6 +205,7 @@ def decode_telemetry(payload: bytes, now_ts: Optional[float] = None) -> Optional
         pwm_duty=pwm_duty,
         flags=flags,
         voltage_v=voltage_v,
+        drain_v=drain_v,
         current_ma=current_ma,
         power_w=power_w,
         temp_c=temp_c,

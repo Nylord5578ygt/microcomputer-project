@@ -35,12 +35,12 @@ Assembly tarafında sabit boyutlu ve ayrıştırması hafif ikili çerçeve yap�
 
 | Kod | Yön | Ad | Yük (Payload) | Açıklama |
 | --- | --- | --- | --- | --- |
-| `0x01` | Host -> PIC | `SET_CURRENT` | `1 B` (`DAC_8: 0..102`) | `YL-40 PCF8591` (I2C `0x48`, kontrol `0x40`) 8-bit yük akım kodunu ayarlar (`0..102` -> `0..1.00 A`, `9.77 mA/adım`, `AOUT <= 2.00 V` ile dahili LED yüklemesi önlenir) |
+| `0x01` | Host -> PIC | `SET_DAC` (`SET_CURRENT`) | `1 B` (`DAC_8: 0..255`) | `YL-40 PCF8591` (I2C `0x48`, kontrol `0x40`) 8-bit çıkışını doğrudan ayarlar (`0..255` -> `0.00 - 4.65 V` `IRF540N` Gate sürümü) |
 | `0x02` | Host -> PIC | `SET_CUTOFF` | `2 B` (`ADC_H`, `ADC_L`, 10-bit) | Düşük gerilim kesme eşiğini (`AN0` ham ADC değeri) ayarlar |
-| `0x03` | Host -> PIC | `SET_LOAD_STATE` | `1 B` (`0=OFF`, `1=ON`) | Güvenlik rölesini (`RB2`) ve aktif yük LED'ini (`RB4`) kontrol eder |
+| `0x03` | Host -> PIC | `SET_LOAD_STATE` | `1 B` (`0=OFF`, `1=ON`) | Aktif-LOW güvenlik rölesini (`RB2`: `0=ON`, `1=OFF`) ve aktif yük LED'ini (`RB4`) kontrol eder |
 | `0x04` | Host -> PIC | `SET_PWM_MODE` | `2 B` (`MODE: 0=AUTO/1=MANUAL`, `DUTY: 0..255`) | Sıcaklığa bağlı otomatik veya manuel PWM LED (`RC2/CCP1`) parlaklık kontrolü |
 | `0x05` | Host -> PIC | `CLEAR_FAULT` | `0 B` | E-Stop / cut-off alarm kilidini ve buzzer'ı (`RB5`, `RB6`) sıfırlar |
-| `0x81` | PIC -> Host | `TELEMETRY` | `8 B` (`VIN_H/L`, `ISH_H/L`, `TMP_H/L`, `PWM_DUTY`, `FLAGS`) | Her `100 ms`'de bir ham 10-bit ADC değerleri, PWM duty değeri ve durum bayrakları |
+| `0x81` | PIC -> Host | `TELEMETRY` | `8 B` (`VIN_H/L`, `VDR_H/L`, `TMP_H/L`, `PWM_DUTY`, `FLAGS`) | Her `100 ms`'de bir ham 10-bit ADC (`AN0`: `V_DUT`, `AN1`: Drain gerilimi `V_DRAIN`, `AN2`: sıcaklık), PWM duty ve durum bayrakları (Python: `LOAD_ON=1` iken `I = (V_DUT - V_DRAIN) / 1 Ω`) |
 
 ### `FLAGS` Baytı Bit Tanımları (`TELEMETRY` 8. Bayt)
 
@@ -56,5 +56,5 @@ Assembly tarafında sabit boyutlu ve ayrıştırması hafif ikili çerçeve yap�
 ## 4. Hata Yönetimi ve Doğrulama Kuralları
 
 1. **PIC `OERR` / `FERR` Kurtarma:** `RCSTA<1>` (`OERR`) set olduğunda alıcı donanımı kilitlenir; firmware `CREN` bitini sıfırlayıp tekrar `1` yaparak tamponu temizler. `FERR` durumunda hatalı `RCREG` baytı okunup atılır.
-2. **Donanım Öncelikli Koruma:** `RB0/INT` (Acil Stop) veya düşük gerilim (`UVLO`) / aşırı sıcaklık oluştuğunda PIC, Python istemcisini beklemeden röleyi (`RB2`) kapatır, `YL-40 PCF8591` çıkışını `0x00` yapar (veya `AOUT` kapatır; `R8 = 10 kΩ` hattı `0 V` tutar) ve `LED_FAULT` + `BUZZER_CTRL` çıkışlarını aktif eder.
+2. **Donanım Öncelikli Koruma:** `RB0/INT` (Acil Stop) veya düşük gerilim (`UVLO`) / aşırı sıcaklık oluştuğunda PIC, Python istemcisini beklemeden Aktif-LOW röleyi (`RB2 = 1`, `+5V`) kapatır, `YL-40 PCF8591` çıkışını `0x00` yapar (`R8 = 10 kΩ` Gate'i `0 V` tutar) ve `LED_FAULT` + `BUZZER_CTRL` çıkışlarını aktif eder.
 3. **Python Birim Testleri:** Çerçeve kodlama, çözme ve XOR checksum doğrulama fonksiyonları `software/tests/` altında birim testleriyle kapsanır; seri port yolu koda sabitlenmez.

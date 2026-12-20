@@ -1,9 +1,10 @@
-"""Tkinter + Matplotlib host GUI for PIC16F877A Electronic DC Load (Rev 1.6).
+#!/usr/bin/env python3
+"""Tkinter + Matplotlib host GUI for PIC16F877A Electronic DC Load (Rev 2.0).
 
-Usage:
-    python software/src/app.py
-    python software/src/app.py --port COM3 --baud 9600
-    python software/src/app.py --sim
+Usage (Linux / macOS / Windows):
+    python3 software/src/app.py
+    python3 software/src/app.py --port /dev/ttyUSB0 --baud 9600
+    python3 software/src/app.py --sim
 """
 
 from __future__ import annotations
@@ -24,6 +25,16 @@ matplotlib.use("TkAgg")
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
+if sys.platform.startswith("linux"):
+    UI_FONT = "DejaVu Sans"
+    MONO_FONT = "DejaVu Sans Mono"
+elif sys.platform == "darwin":
+    UI_FONT = "Helvetica"
+    MONO_FONT = "Menlo"
+else:
+    UI_FONT = "Segoe UI"
+    MONO_FONT = "Consolas"
+
 try:
     from .protocol import (
         CMD_TELEMETRY,
@@ -32,15 +43,21 @@ try:
         RawFrame,
         TelemetrySample,
         build_clear_fault,
-        build_set_current,
         build_set_cutoff,
+        build_set_dac,
         build_set_load_state,
         build_set_pwm_mode,
-        current_ma_to_dac,
-        dac_to_current_ma,
+        dac_to_gate_volts,
         decode_telemetry,
     )
-    from .serial_client import SERIAL_AVAILABLE, SerialClient, SimulatedPICDevice, list_serial_ports
+    from .serial_client import (
+        SERIAL_AVAILABLE,
+        SerialClient,
+        SimulatedPICDevice,
+        extract_port_device,
+        format_port_choice,
+        list_serial_ports_detailed,
+    )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from protocol import (
@@ -50,15 +67,21 @@ except ImportError:
         RawFrame,
         TelemetrySample,
         build_clear_fault,
-        build_set_current,
         build_set_cutoff,
+        build_set_dac,
         build_set_load_state,
         build_set_pwm_mode,
-        current_ma_to_dac,
-        dac_to_current_ma,
+        dac_to_gate_volts,
         decode_telemetry,
     )
-    from serial_client import SERIAL_AVAILABLE, SerialClient, SimulatedPICDevice, list_serial_ports
+    from serial_client import (
+        SERIAL_AVAILABLE,
+        SerialClient,
+        SimulatedPICDevice,
+        extract_port_device,
+        format_port_choice,
+        list_serial_ports_detailed,
+    )
 
 
 class DCLoadApp:
@@ -70,9 +93,13 @@ class DCLoadApp:
         start_sim: bool = False,
     ) -> None:
         self.root = root
-        self.root.title("PIC16F877A Programmable DC Load & Battery Tester (Rev 1.6)")
-        self.root.geometry("1180x790")
-        self.root.minsize(1000, 680)
+        self.root.title("PIC16F877A Programmable DC Load & Battery Tester (Rev 2.0)")
+        self.root.geometry("1220x810")
+        self.root.minsize(1020, 700)
+
+        style = ttk.Style(self.root)
+        if sys.platform.startswith("linux") and "clam" in style.theme_names():
+            style.theme_use("clam")
 
         self.client = SerialClient()
         self.sim_mode = False
@@ -91,7 +118,7 @@ class DCLoadApp:
 
         self.port_var = tk.StringVar(value=initial_port)
         self.baud_var = tk.StringVar(value=str(initial_baud))
-        self.current_ma_var = tk.IntVar(value=300)
+        self.dac_code_var = tk.IntVar(value=0)
         self.cutoff_v_var = tk.StringVar(value="3.00")
         self.pwm_mode_var = tk.StringVar(value="AUTO")
         self.pwm_duty_var = tk.IntVar(value=128)
@@ -112,7 +139,7 @@ class DCLoadApp:
         top.pack(fill=tk.X, padx=10, pady=(8, 4))
 
         ttk.Label(top, text="Port:").pack(side=tk.LEFT, padx=(0, 4))
-        self.port_combo = ttk.Combobox(top, textvariable=self.port_var, width=18)
+        self.port_combo = ttk.Combobox(top, textvariable=self.port_var, width=32)
         self.port_combo.pack(side=tk.LEFT, padx=3)
         ttk.Button(top, text="Refresh", command=self._refresh_ports).pack(side=tk.LEFT, padx=3)
 
@@ -138,14 +165,14 @@ class DCLoadApp:
 
         self.state_banner = tk.Label(
             left, text="IDLE / STANDBY", bg="#475569", fg="white",
-            font=("Segoe UI", 11, "bold"), pady=9
+            font=(UI_FONT, 11, "bold"), pady=9
         )
         self.state_banner.pack(fill=tk.X, pady=(0, 6))
 
         metrics = ttk.LabelFrame(left, text=" Live Telemetry (10 Hz Binary Protocol) ", padding=9)
         metrics.pack(fill=tk.X, pady=(0, 6))
         self.lbl_volt = self._metric_row(metrics, "Input Voltage (AN0):", "0.00 V", 0)
-        self.lbl_curr = self._metric_row(metrics, "Shunt Current (AN1):", "0.0 mA", 1)
+        self.lbl_curr = self._metric_row(metrics, "Load Current (AN0-AN1):", "0.0 mA", 1)
         self.lbl_pwr = self._metric_row(metrics, "Load Power:", "0.00 W", 2)
         self.lbl_temp = self._metric_row(metrics, "Heatsink Temp (AN2):", "0.0 C", 3)
         self.lbl_pwm = self._metric_row(metrics, "PWM LED (RC2/CCP1):", "0% (AUTO)", 4)
@@ -169,25 +196,29 @@ class DCLoadApp:
             side=tk.LEFT, expand=True, fill=tk.X, padx=(3, 0)
         )
 
-        self.lbl_curr_set = ttk.Label(ctrl, text="Target Current: 300 mA (DAC: 31)")
-        self.lbl_curr_set.pack(anchor=tk.W)
+        self.lbl_dac_set = ttk.Label(ctrl, text="DAC Gate Output: 0/255 (~0.00 V)")
+        self.lbl_dac_set.pack(anchor=tk.W)
         ttk.Scale(
-            ctrl, from_=0, to=1000, orient=tk.HORIZONTAL,
-            variable=self.current_ma_var, command=self._on_current_slide
+            ctrl, from_=0, to=255, orient=tk.HORIZONTAL,
+            variable=self.dac_code_var, command=self._on_dac_slide
         ).pack(fill=tk.X, pady=(1, 4))
 
         row_preset = ttk.Frame(ctrl)
         row_preset.pack(fill=tk.X, pady=(0, 6))
-        for ma in (0, 300, 600, 1000):
-            ttk.Button(row_preset, text=f"{ma} mA", width=7, command=lambda v=ma: self._set_current_preset(v)).pack(
-                side=tk.LEFT, expand=True, fill=tk.X, padx=1
-            )
+        for code in (0, 150, 190, 255):
+            v_est = dac_to_gate_volts(code)
+            ttk.Button(
+                row_preset,
+                text=f"{code} ({v_est:.1f}V)",
+                width=9,
+                command=lambda c=code: self._set_dac_preset(c),
+            ).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
 
         row_cut = ttk.Frame(ctrl)
         row_cut.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(row_cut, text="Cut-off (V):").pack(side=tk.LEFT)
         ttk.Entry(row_cut, textvariable=self.cutoff_v_var, width=8).pack(side=tk.LEFT, padx=5)
-        ttk.Button(row_cut, text="Apply Current + Cut-off", command=self._apply_current_and_cutoff).pack(
+        ttk.Button(row_cut, text="Apply DAC + Cut-off", command=self._apply_dac_and_cutoff).pack(
             side=tk.RIGHT, fill=tk.X, expand=True
         )
 
@@ -223,7 +254,7 @@ class DCLoadApp:
 
         log_box = ttk.LabelFrame(left, text=" Binary Frame Log ", padding=5)
         log_box.pack(fill=tk.BOTH, expand=True)
-        self.log_text = tk.Text(log_box, height=5, font=("Consolas", 8), state=tk.DISABLED)
+        self.log_text = tk.Text(log_box, height=5, font=(MONO_FONT, 8), state=tk.DISABLED)
         self.log_text.pack(fill=tk.BOTH, expand=True)
 
         right = ttk.LabelFrame(body, text=" Real-Time Discharge Plots ", padding=5)
@@ -237,7 +268,7 @@ class DCLoadApp:
 
         self.canvas = FigureCanvasTkAgg(self.fig, master=right)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-        self._on_current_slide("")
+        self._on_dac_slide("")
         self._on_pwm_slide("")
         self._redraw_plots()
 
@@ -247,22 +278,28 @@ class DCLoadApp:
 
     @staticmethod
     def _metric_row(parent: tk.Widget, label: str, initial: str, row: int, color: str = "#0f172a") -> ttk.Label:
-        ttk.Label(parent, text=label, font=("Segoe UI", 9)).grid(row=row, column=0, sticky=tk.W, pady=1)
-        lbl = ttk.Label(parent, text=initial, font=("Segoe UI", 9, "bold"), foreground=color)
+        ttk.Label(parent, text=label, font=(UI_FONT, 9)).grid(row=row, column=0, sticky=tk.W, pady=1)
+        lbl = ttk.Label(parent, text=initial, font=(UI_FONT, 9, "bold"), foreground=color)
         lbl.grid(row=row, column=1, sticky=tk.E, pady=1)
         parent.columnconfigure(1, weight=1)
         return lbl
 
     def _refresh_ports(self, preserve: str = "") -> None:
-        ports = list_serial_ports()
-        self.port_combo["values"] = ports
+        detailed = list_serial_ports_detailed()
+        choices = [format_port_choice(dev, desc) for dev, desc in detailed]
+        self.port_combo["values"] = choices
         if preserve:
-            self.port_var.set(preserve)
-        elif ports and self.port_var.get() not in ports:
-            self.port_var.set(ports[0])
-        elif not ports:
+            matched = next((c for c, (dev, _) in zip(choices, detailed) if dev == preserve), preserve)
+            self.port_var.set(matched)
+        elif choices:
+            current_dev = extract_port_device(self.port_var.get())
+            if current_dev not in [dev for dev, _ in detailed]:
+                self.port_var.set(choices[0])
+        else:
             if not SERIAL_AVAILABLE:
                 self.status_bar_var.set("pyserial not installed. Simulation Mode is available.")
+            else:
+                self.status_bar_var.set("No USB-UART port detected. Plug in CH340 (/dev/ttyUSB0) and click Refresh.")
 
     def _toggle_connection(self) -> None:
         if self.client.is_connected:
@@ -275,9 +312,9 @@ class DCLoadApp:
         if self.sim_mode:
             self._toggle_simulation()
 
-        port = self.port_var.get().strip()
+        port = extract_port_device(self.port_var.get())
         if not port:
-            messagebox.showwarning("No Port", "Select or type a serial port (e.g. COM3 or /dev/ttyUSB0).")
+            messagebox.showwarning("No Port", "Select or type a serial port (e.g. /dev/ttyUSB0, /dev/ttyACM0, or COM3).")
             return
         try:
             baud = int(self.baud_var.get())
@@ -308,8 +345,8 @@ class DCLoadApp:
         self.sim_parser.reset()
         self.btn_sim.config(text="Stop Simulation")
         self.btn_sim_estop.config(state=tk.NORMAL)
-        self.status_bar_var.set("Simulation active (10 Hz). Click 'Apply Current + Cut-off' then 'Load ON'.")
-        self._append_log("[SIM] Started PIC16F877A Rev 1.6 simulator")
+        self.status_bar_var.set("Simulation active (10 Hz). Click 'Apply DAC + Cut-off' then 'Load ON'.")
+        self._append_log("[SIM] Started PIC16F877A Rev 2.0 simulator")
         self._sim_tick()
 
     def _sim_tick(self) -> None:
@@ -359,22 +396,21 @@ class DCLoadApp:
         except Exception as exc:
             messagebox.showerror("Send Error", str(exc))
 
-    def _on_current_slide(self, _val: str) -> None:
-        ma = int(float(self.current_ma_var.get()))
-        dac = current_ma_to_dac(ma)
-        actual_ma = dac_to_current_ma(dac)
-        self.lbl_curr_set.config(text=f"Target Current: {actual_ma:.0f} mA (DAC: {dac}/102)")
+    def _on_dac_slide(self, _val: str) -> None:
+        code = int(float(self.dac_code_var.get()))
+        v_est = dac_to_gate_volts(code)
+        self.lbl_dac_set.config(text=f"DAC Gate Output: {code}/255 (~{v_est:.2f} V)")
 
     def _on_pwm_slide(self, _val: str) -> None:
         duty = int(float(self.pwm_duty_var.get()))
         pct = int(round(duty * 100.0 / 255.0))
         self.lbl_pwm_set.config(text=f"Manual PWM Duty: {pct}% ({duty}/255)")
 
-    def _set_current_preset(self, ma: int) -> None:
-        self.current_ma_var.set(ma)
-        self._on_current_slide("")
+    def _set_dac_preset(self, code: int) -> None:
+        self.dac_code_var.set(code)
+        self._on_dac_slide("")
         if self.sim_mode or self.client.is_connected:
-            self._send_frame(build_set_current(ma), f"SET_CURRENT({ma}mA)")
+            self._send_frame(build_set_dac(code), f"SET_DAC({code})")
 
     def _get_cutoff_v(self) -> float:
         try:
@@ -383,15 +419,15 @@ class DCLoadApp:
         except ValueError:
             return 3.00
 
-    def _apply_current_and_cutoff(self) -> None:
-        ma = int(self.current_ma_var.get())
+    def _apply_dac_and_cutoff(self) -> None:
+        code = int(self.dac_code_var.get())
         cutoff_v = self._get_cutoff_v()
-        self._send_frame(build_set_current(ma), f"SET_CURRENT({ma}mA)")
+        self._send_frame(build_set_dac(code), f"SET_DAC({code})")
         self._send_frame(build_set_cutoff(cutoff_v), f"SET_CUTOFF({cutoff_v:.2f}V)")
 
     def _cmd_load(self, enable: bool) -> None:
         if enable:
-            self._apply_current_and_cutoff()
+            self._apply_dac_and_cutoff()
         self._send_frame(build_set_load_state(enable), f"SET_LOAD({'ON' if enable else 'OFF'})")
 
     def _cmd_pwm(self) -> None:
@@ -423,7 +459,7 @@ class DCLoadApp:
         status_text, bg_color = sample.status_text
         self.state_banner.config(text=status_text, bg=bg_color)
         self.lbl_volt.config(text=f"{sample.voltage_v:.2f} V (ADC:{sample.raw_vin})")
-        self.lbl_curr.config(text=f"{sample.current_ma:.1f} mA (ADC:{sample.raw_ishunt})")
+        self.lbl_curr.config(text=f"{sample.current_ma:.1f} mA (Vd:{sample.drain_v:.2f}V)")
         self.lbl_pwr.config(text=f"{sample.power_w:.2f} W")
         self.lbl_temp.config(text=f"{sample.temp_c:.1f} C (ADC:{sample.raw_temp})")
         mode_str = "MANUAL" if sample.pwm_manual else "AUTO"
@@ -440,6 +476,7 @@ class DCLoadApp:
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
             "elapsed_s": round(elapsed, 2),
             "voltage_v": round(sample.voltage_v, 3),
+            "drain_v": round(sample.drain_v, 3),
             "current_ma": round(sample.current_ma, 1),
             "power_w": round(sample.power_w, 3),
             "temp_c": round(sample.temp_c, 2),
@@ -533,7 +570,11 @@ class DCLoadApp:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PIC16F877A Electronic DC Load Host GUI")
-    parser.add_argument("--port", default=os.environ.get("DC_LOAD_PORT", ""), help="Serial port path (e.g. COM3, /dev/ttyUSB0)")
+    parser.add_argument(
+        "--port",
+        default=os.environ.get("DC_LOAD_PORT", ""),
+        help="Serial port path (e.g. /dev/ttyUSB0, /dev/ttyACM0, COM3)",
+    )
     parser.add_argument("--baud", type=int, default=9600, help="UART baud rate (default: 9600)")
     parser.add_argument("--sim", action="store_true", help="Start immediately in simulation mode")
     return parser.parse_args()

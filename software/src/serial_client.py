@@ -1,10 +1,18 @@
-"""Serial transport client and hardware-free PIC16F877A Rev 1.6 simulator."""
+"""Serial transport client (Linux/macOS/Windows) and PIC16F877A Rev 2.0 simulator."""
 
 from __future__ import annotations
 
+import errno
+import os
 import queue
+import sys
 import threading
-from typing import List, Optional
+from typing import Iterable, List, Optional, Tuple
+
+try:
+    import grp
+except ImportError:
+    grp = None  # type: ignore[assignment]
 
 try:
     import serial
@@ -28,10 +36,11 @@ try:
         FLAG_FAULT_UVLO,
         FLAG_LOAD_ON,
         FLAG_PWM_MANUAL,
+        SHUNT_OHM,
         FrameParser,
         RawFrame,
         adc_to_voltage,
-        dac_to_current_ma,
+        dac_to_gate_volts,
         encode_frame,
         voltage_to_adc,
     )
@@ -49,19 +58,83 @@ except ImportError:
         FLAG_FAULT_UVLO,
         FLAG_LOAD_ON,
         FLAG_PWM_MANUAL,
+        SHUNT_OHM,
         FrameParser,
         RawFrame,
         adc_to_voltage,
-        dac_to_current_ma,
+        dac_to_gate_volts,
         encode_frame,
         voltage_to_adc,
     )
 
 
-def list_serial_ports() -> List[str]:
+def _port_priority(device: str, vid: Optional[int], description: str) -> Tuple[int, str]:
+    """Sort USB-UART adapters (CH340 /dev/ttyUSB*, /dev/ttyACM*) ahead of legacy ports."""
+    dev_l = device.lower()
+    desc_l = (description or "").lower()
+    if vid == 0x1A86 or "ch340" in desc_l or "ch341" in desc_l:
+        return (0, device)
+    if dev_l.startswith(("/dev/ttyusb", "/dev/ttyacm", "/dev/cu.usb", "/dev/cu.wch")):
+        return (1, device)
+    if vid is not None:
+        return (2, device)
+    return (3, device)
+
+
+def sort_and_filter_ports(ports: Iterable[object], platform: str = sys.platform) -> List[Tuple[str, str]]:
+    """Filter out Linux dummy /dev/ttyS* stubs (hwid == 'n/a') and rank USB-UART adapters first."""
+    items: List[Tuple[Tuple[int, str], str, str]] = []
+    is_linux = platform.startswith("linux")
+    for p in ports:
+        device = str(getattr(p, "device", ""))
+        desc = str(getattr(p, "description", "") or "")
+        hwid = str(getattr(p, "hwid", "") or "")
+        vid = getattr(p, "vid", None)
+        if not device:
+            continue
+        if is_linux and device.startswith("/dev/ttyS") and hwid.lower() == "n/a":
+            continue
+        items.append((_port_priority(device, vid, desc), device, desc))
+    items.sort(key=lambda row: row[0])
+    return [(dev, desc) for _, dev, desc in items]
+
+
+def list_serial_ports_detailed() -> List[Tuple[str, str]]:
     if not SERIAL_AVAILABLE:
         return []
-    return [p.device for p in serial.tools.list_ports.comports()]
+    return sort_and_filter_ports(serial.tools.list_ports.comports())
+
+
+def list_serial_ports() -> List[str]:
+    return [dev for dev, _ in list_serial_ports_detailed()]
+
+
+def format_port_choice(device: str, description: str) -> str:
+    if description and description.lower() not in ("n/a", device.lower()):
+        return f"{device} ({description})"
+    return device
+
+
+def extract_port_device(choice: str) -> str:
+    """Extract raw device path from a formatted dropdown entry like '/dev/ttyUSB0 (USB Serial)'."""
+    text = choice.strip()
+    if " (" in text and text.endswith(")"):
+        return text.split(" (", 1)[0].strip()
+    return text
+
+
+def _linux_permission_hint(port: str) -> str:
+    group_name = "uucp (Arch) / dialout (Ubuntu/Fedora)"
+    if grp is not None and os.path.exists(port):
+        try:
+            group_name = grp.getgrgid(os.stat(port).st_gid).gr_name
+        except Exception:
+            pass
+    return (
+        f"Permission denied opening {port}.\n"
+        f"Linux serial port access requires membership in group '{group_name}'.\n"
+        f"Run: sudo usermod -aG {group_name} $USER  (then log out and back in)."
+    )
 
 
 class SerialClient:
@@ -81,10 +154,31 @@ class SerialClient:
 
     def connect(self, port: str, baudrate: int = 9600, timeout: float = 0.1) -> None:
         if not SERIAL_AVAILABLE:
-            raise RuntimeError("pyserial is not installed. Run: pip install -r requirements.txt")
+            raise RuntimeError("pyserial is not installed. Run: pip install -r software/requirements.txt")
         self.disconnect()
         self._parser.reset()
-        self._ser = serial.Serial(port=port, baudrate=baudrate, timeout=timeout)
+        device = extract_port_device(port)
+        try:
+            self._ser = serial.Serial(
+                port=device,
+                baudrate=baudrate,
+                bytesize=serial.EIGHTBITS,
+                parity=serial.PARITY_NONE,
+                stopbits=serial.STOPBITS_ONE,
+                timeout=timeout,
+            )
+            self._ser.reset_input_buffer()
+            self._ser.reset_output_buffer()
+        except PermissionError as exc:
+            if sys.platform.startswith("linux"):
+                raise PermissionError(_linux_permission_hint(device)) from exc
+            raise
+        except serial.SerialException as exc:
+            if sys.platform.startswith("linux") and (
+                getattr(exc, "errno", None) == errno.EACCES or "Permission denied" in str(exc)
+            ):
+                raise PermissionError(_linux_permission_hint(device)) from exc
+            raise
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._reader_loop, daemon=True)
         self._thread.start()
@@ -117,7 +211,7 @@ class SerialClient:
 
 
 class SimulatedPICDevice:
-    """Software simulator mirroring main.asm (Rev 1.6) state machine and 100 ms ticks."""
+    """Software simulator mirroring main.asm (Rev 2.0) direct DAC MOSFET drive and 100 ms ticks."""
 
     def __init__(self, initial_voltage_v: float = 5.10, ambient_temp_c: float = 24.0) -> None:
         self.voltage_v = initial_voltage_v
@@ -168,17 +262,22 @@ class SimulatedPICDevice:
         load_on = bool(self.flags & FLAG_LOAD_ON)
         if load_on:
             self.dac_active = self.dac_target
-            i_amp = dac_to_current_ma(self.dac_active) / 1000.0
+            v_gate = dac_to_gate_volts(self.dac_active)
+            # High-side R5=1 ohm on Drain, Source=GND -> full Vgs=V_gate on IRF540N (Vgs_th ~ 3.0 V)
+            max_i = self.voltage_v / SHUNT_OHM
+            i_amp = max(0.0, min(max_i, (v_gate - 3.0) * 1.2)) if self.voltage_v > 0.2 else 0.0
             self.voltage_v = max(0.0, self.voltage_v - 0.012 * max(0.15, i_amp))
+            v_drain = max(0.0, self.voltage_v - i_amp * SHUNT_OHM)
             power_w = self.voltage_v * i_amp
             self.temp_c = min(90.0, self.temp_c + 0.14 * power_w)
         else:
             self.dac_active = 0
             i_amp = 0.0
+            v_drain = 0.0
             self.temp_c = max(self.ambient_temp_c, self.temp_c - 0.12)
 
         raw_vin = voltage_to_adc(self.voltage_v)
-        raw_ish = max(0, min(1023, int(round(i_amp * 1023.0 / 5.0))))
+        raw_ish = voltage_to_adc(v_drain)
         raw_tmp = max(0, min(1023, int(round((self.temp_c * 0.020) * 1023.0 / 5.0))))
 
         # Safety checks matching main.asm Evaluate_Safety
